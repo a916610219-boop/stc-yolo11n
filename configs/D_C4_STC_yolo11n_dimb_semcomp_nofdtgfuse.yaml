@@ -1,0 +1,52 @@
+# STC-YOLO-DIMB-F1 variant: NO FDTGFuse (companion-ablation arm A4)
+# Base: STC_yolo11n_dimb_swap.yaml with both FDTGFuse units replaced by the
+# standard Concat + C3k2 wiring; SemanticCompensation kept at node 20.
+#   P4->P3: Concat([16, 6])  -> C3k2 [256]   (128+128 -> 256 -> 64)
+#   P3->P2: Concat([19, 20]) -> C3k2 [128]   (64+64   -> 128 -> 32)
+# Node indices shift by +2 after the second replacement; Detect inputs follow.
+nc: 80 # number of classes (overridden by data config at training time)
+scales:
+  n: [0.50, 0.25, 1024]
+
+backbone:
+  - [-1, 1, Conv, [64, 3, 2]]              # 0-P1/2
+  - [-1, 1, Conv, [128, 3, 2]]             # 1-P2/4
+  - [-1, 2, C3k2, [256, False, 0.25]]      # 2
+  - [-1, 1, C3k2DIMB, [256, False, 0.5]]   # 3  (DIMB substitution 1)
+  - [-1, 1, Conv, [256, 3, 2]]             # 4-P3/8
+  - [-1, 2, C3k2, [512, False, 0.25]]      # 5
+  - [-1, 1, C3k2DIMB, [512, False, 0.5]]   # 6  (DIMB substitution 2)
+  - [-1, 1, Conv, [512, 3, 2]]             # 7-P4/16
+  - [-1, 2, C3k2, [512, True]]             # 8
+  - [-1, 1, Conv, [1024, 3, 2]]            # 9-P5/32
+  - [-1, 2, C3k2, [1024, True]]            # 10
+  - [-1, 1, SPPF, [1024, 5]]               # 11
+  - [-1, 2, C2PSA, [1024]]                 # 12
+
+head:
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]  # 13
+  - [[-1, 8], 1, Concat, [1]]                    # 14 cat backbone P4
+  - [-1, 2, C3k2, [512, False]]                  # 15 P4_fused
+
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]  # 16
+  - [[-1, 6], 1, Concat, [1]]                    # 17 concat P3_up + backbone P3
+  - [-1, 2, C3k2, [256, False]]                  # 18 P3_fused
+
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]  # 19 P3_up
+  - [[18, 15, 3], 1, SemanticCompensation, [16]] # 20 P2 semantic compensation
+  - [[19, 20], 1, Concat, [1]]                   # 21 concat P3_up + compensated P2
+  - [-1, 2, C3k2, [128, False]]                  # 22 P2 head input
+
+  - [-1, 1, Conv, [128, 3, 2]]                   # 23
+  - [[-1, 18], 1, Concat, [1]]                   # 24 cat head P3
+  - [-1, 2, C3k2, [256, False]]                  # 25
+
+  - [-1, 1, Conv, [256, 3, 2]]                   # 26
+  - [[-1, 15], 1, Concat, [1]]                   # 27 cat head P4
+  - [-1, 2, C3k2, [512, False]]                  # 28
+
+  - [-1, 1, Conv, [512, 3, 2]]                   # 29
+  - [[-1, 12], 1, Concat, [1]]                   # 30 cat head P5
+  - [-1, 2, C3k2, [1024, True]]                  # 31
+
+  - [[22, 25, 28, 31], 1, Detect, [nc]]          # 32 Detect(P2, P3, P4, P5)
